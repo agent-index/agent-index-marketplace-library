@@ -1,7 +1,7 @@
 ---
 name: find-doc
 type: skill
-version: 1.4.4
+version: 1.5.0
 collection: library
 description: The primary read path. Query the catalog (title, tags, summary, type) for docs on a topic, then open only the matching docs the member is allowed to read and summarize them. Private docs the member can't read surface title-only with a request-access affordance.
 stateful: false
@@ -29,6 +29,9 @@ This metadata-first approach is what lets the library scale past a few hundred d
 
 ## Workflow
 
+### Step 0 — Adapter check
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
 ### Step 1 — Load
 Read setup responses; verify auth. Read `tree.json` and the per-doc pointers.
 
@@ -39,10 +42,10 @@ Score pointers against the member's query over `title`, `tags`, `summary`, and `
 
 ### Step 3 — Open only what's readable
 For each top candidate, resolve the read target from its pointer:
-- **`org_public`** → gdrive: read `doc.md` at `id:{folder_id}/doc.md` when the pointer has a `folder_id` (library 1.7.1+), else at the commons `location` path; if that path read fails, re-read it as `id:{resource_ids.shared_root}/{path below /shared/}` — `resource_ids` from org-config, read as `id:{org_config_id}` (local `agent-index.json`) (`publicptrid`, finding 49). OneDrive: read the commons `location` path first, never a bare `id:{folder_id}` (it resolves against your own drive); the only fallback is the drive-qualified `id:{drive_id}:{folder_id}/doc.md`, `drive_id` = `remote_filesystem.connection.drive_id` (core runtime-reference.md § "Addressing: Owned Content and Sharing", finding 63).
-- **`private`/`private_shared`** → the doc lives in the **owner's** personal drive. Build the **cross-drive anchor** `id:{item_drive_id}:{folder_id}/doc.md` when the pointer carries `item_drive_id` (C.1.3 `crossdriveread`); fall back to the bare `id:{folder_id}/doc.md` only for older pointers that predate `item_drive_id`. A bare anchor for a doc on another member's drive resolves against *this* member's drive and returns `PATH_NOT_FOUND` even when the grant exists — so prefer the qualified anchor whenever it's available (this is the fix for "discoverable but unopenable").
+- **`org_public`** → read `{location}/doc.md`, the commons `location` path, by plain path on every backend. (The pointer's `folder_id` is still written for older library readers; don't read by it.)
+- **`private`/`private_shared`** → the doc lives in the **owner's** personal drive. Open it at the address the pointer gives: on OneDrive the qualified `id:{item_drive_id}:{folder_id}/doc.md` when `item_drive_id` is non-null (C.1.3 `crossdriveread`), else the bare `id:{folder_id}/doc.md` (an older pointer that predates `item_drive_id`); on Google Drive always the bare `id:{folder_id}/doc.md` (the adapter has no qualified form). On OneDrive a bare anchor for a doc on another member's drive resolves against *this* member's drive and returns `PATH_NOT_FOUND` even when the grant exists, which is why the qualified form is used there (the fix for "discoverable but unopenable"). <!-- check22-allow:pointer-fallback -->
 
-Attempt the read; structural privacy means a genuinely ungranted private doc still returns `PATH_NOT_FOUND` (treat as not-readable — Step 4). Do not open more docs than needed to answer. If a private doc 404s *despite* a present grant and an `item_drive_id`-qualified anchor, that's a cross-drive bug to surface — **do not** fall back to an external connector to fetch it (CLAUDE.md § "Reads go through aifs only").
+Attempt the read; structural privacy means a genuinely ungranted private doc still returns `PATH_NOT_FOUND` (treat as not-readable — Step 4). Do not open more docs than needed to answer. If a private doc 404s *despite* a present grant and the address above (on OneDrive, the `item_drive_id`-qualified anchor), that's a cross-drive bug to surface — **do not** fall back to an external connector to fetch it (CLAUDE.md § "Reads go through aifs only").
 
 **Reconcile the pointer against the actual ACL (`libptrstale`).** A pointer's `owner`/`scope` can drift from reality when a doc's ownership or sharing changed **outside the library** — a raw `transferOwnership`, an out-of-band unshare, or an `owner_departed` offboarding. For each **non-public** candidate you open (or attempt) — skip `scope: org_public`, whose `folder_id` (library 1.7.1+) points at the commons and has the org's ACL — do a best-effort `aifs_get_permissions` on its `folder_id` and compare to the pointer: if the grant set no longer matches the pointer's `scope` (e.g. `private_shared` but only the owner still has access, or `private` but others do), **trust the ACL, not the pointer** — surface the corrected scope and note that "the catalog entry for `{title}` is stale (owner/scope changed outside the library)." **Run this reconcile only when the caller is the pointer's `owner`** (`owner_hash` = the caller's `member_hash`) (finding 71). A grantee's `aifs_get_permissions` doesn't show the full grant set — on OneDrive it lists only the owner — so from a grantee's view every `private_shared` doc would look stale. For a non-owner, a successful read of the doc is the proof of access: the pointer isn't stale, and no ACL check is made. **Flag only — never rewrite the pointer** (this skill writes nothing): report the drift and suggest the fix — the doc's owner can correct it (`@ai:set-doc-visibility` for scope, `@ai:transfer-doc-ownership` for owner), or an admin can catch it with `@ai:review-report`'s stale sweep. Never present a stale pointer's `scope` as fact once the ACL disagrees.
 

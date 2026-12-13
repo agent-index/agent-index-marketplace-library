@@ -1,7 +1,7 @@
 ---
 name: set-doc-visibility
 type: task
-version: 1.2.2
+version: 1.3.0
 collection: library
 description: Change a document's visibility and grants — make a public doc private, publish a private doc, or share/unshare a private doc with named members. Owns the title-leak warning (going private) and the strip/enrich rule (content-derived metadata exists in the catalog only while a doc is public). Private grants are applied by the owner through the core permission-changes procedure (owner confirms the exact changes; each verified; gated); no owner-bypass.
 stateful: true
@@ -11,7 +11,7 @@ dependencies:
   skills: []
   tasks: []
 external_dependencies:
-  - Remote filesystem access (adapter 2.5.0+)
+  - Remote filesystem access (adapter gdrive 2.12.0+ / onedrive 2.8.0+)
 reads_from: "/shared/library/, id:{member_folder_id}/library/, /shared/library-index/"
 writes_to: "/shared/library/, id:{member_folder_id}/library/, /shared/library-index/"
 ---
@@ -37,6 +37,9 @@ The doc, the move (make-private / make-public / share-with / unshare), and for s
 
 ## Workflow
 
+### Step 0 — Adapter check
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
 ### Step 1 — Load, identify, authorize
 Read setup responses and local `member-index.json` (`member_hash`, `member_folder_id` — missing → `@ai:update` halt). Verify auth. Resolve the doc via its pointer (`scope`, `location`). **Owner-only** for visibility changes — if the caller isn't the owner: "Only the owner ({owner}) can change this doc's visibility." Halt.
 
@@ -51,12 +54,12 @@ Read setup responses and local `member-index.json` (`member_hash`, `member_folde
 
 ### Step 3B — Make public (private → public)
 1. **Relocate** the folder from the owner's My Drive into `{library_path}/{group-path}/{slug}/` using the **file-level relocation procedure** (see Directives). Once in the commons it inherits the `all@` reader+writer — additive, structural.
-2. **Enrich:** prompt the owner to confirm/supply `summary`, `tags`, and `type` (validate `type` against `doc-types.json`). Write them into `meta.json` and the pointer; set `scope: "org_public"`, set `location` to the commons path **and `folder_id` to the commons folder's Drive id** (stat the new folder; `publicptrid`, finding 49 — members on Google Drive read public docs by id), and drop `item_drive_id` (the commons is the org drive). Write + verify.
+2. **Enrich:** prompt the owner to confirm/supply `summary`, `tags`, and `type` (validate `type` against `doc-types.json`). Write them into `meta.json` and the pointer; set `scope: "org_public"`, set `location` to the commons path **and `folder_id` to the commons folder's Drive id** (stat the new folder; `folder_id` is still written for older readers; readers open a public doc by `location`), and drop `item_drive_id` (the commons is the org drive). Write + verify.
 3. Any explicit grants still on the doc are now redundant (the doc is org-readable). Leave them, or, if the owner wants them gone, revoke them through `/agent-index-core/internal/permission-changes.md`: one `unshare` per grant read from a fresh `aifs_get_permissions` on the doc folder (`source: "current_state"`, `confirmer: "owner"`), the owner confirming each removal.
 4. Confirm: "`{title}` is now org-public and discoverable via '@ai:find-doc'."
 
 ### Step 3C — Share with people (private doc)
-1. `aifs_stat` the doc folder → record both `folder_id` (the `id`) **and `item_drive_id` (the returned `drive_id`)** in `meta.json`. **This step is mandatory:** the permission-changes procedure rejects the composite form (e.g. `id:{member_folder_id}/library/{slug}`) and requires the folder's resolved Drive ID as a bare `id:{folder_id}`. Capturing `drive_id` (adapter 2.3.0+) is what makes the doc openable cross-drive by recipients (C.1.3 `crossdriveread`) — a private doc lives in the owner's personal OneDrive, so a recipient needs `id:{item_drive_id}:{folder_id}`.
+1. `aifs_stat` the doc folder → record both `folder_id` (the `id`) **and `item_drive_id` (the returned `drive_id`)** in `meta.json`. **This step is mandatory:** the permission-changes procedure rejects the composite form (e.g. `id:{member_folder_id}/library/{slug}`) and requires the folder's resolved Drive ID as a bare `id:{folder_id}`. Capturing `drive_id` (adapter 2.3.0+) is what makes the doc openable cross-drive by recipients (C.1.3 `crossdriveread`) — on OneDrive a private doc lives in the owner's personal drive, so a recipient there needs `id:{item_drive_id}:{folder_id}`; on Google Drive the bare `id:{folder_id}` (the adapter has no qualified form). <!-- check22-allow:owned-content -->
 2. Collect people + level (read | collaborate).
 
    **Recipients.**
@@ -65,7 +68,7 @@ Read setup responses and local `member-index.json` (`member_hash`, `member_folde
    - An address outside the registry is allowed. The table marks it **outside your org**, and it's the owner's call, as it would be in Drive directly. Tell the owner the recipient opens it from their storage app's "Shared with me", because the library index is for org members.
 3. **Apply.** Follow `/agent-index-core/internal/permission-changes.md`:
    - `calling_task: "set-doc-visibility"`, `confirmer: "owner"`
-   - one `share` per person on resource **`id:{folder_id}`** (the bare Drive ID from step 1, NOT a path), `resource_label` "Doc '{title}'", `is_folder: true`, role `reader` (read) or `writer` (collaborate), `source: "member_request"`
+   - one `share` per person on resource **`id:{folder_id}`** (the bare Drive ID from step 1, NOT a path), `resource_label` "Doc '{title}'", `is_folder: true`, role `reader` (read) or `writer` (collaborate), `source: "member_request"` <!-- check22-allow:owned-content -->
 
    **Gate:** proceed only for rows `applied` or `skipped_noop`. If none is satisfied, change nothing, report what didn't take effect, and offer to re-run.
 4. If at least one grant is satisfied, set the pointer `scope: "private_shared"` and **write `item_drive_id` into the pointer** alongside `folder_id`/`item_id` (the grant list itself lives in the Drive ACL — `aifs_get_permissions` is the source of truth for *who*; the pointer records only *that* it's shared, plus the cross-drive coordinates to open it). Write + verify.
@@ -73,8 +76,8 @@ Read setup responses and local `member-index.json` (`member_hash`, `member_folde
 
 ### Step 3D — Unshare
 1. Ask who to remove (and whether the owner wants the doc fully withdrawn) **before** building the table.
-2. Follow the permission-changes procedure with one `unshare` per grantee on `id:{folder_id}` (`source: "member_request"`, or `"current_state"` for "remove everyone"; each removal confirmed individually).
-3. Re-read `aifs_get_permissions(id:{folder_id})` — derive who still has access from this **fresh read**, never from the list you intended to remove. If explicit grants (other than the owner) remain → `scope: "private_shared"`; if none remain → `scope: "private"`. A declined, cancelled or failed removal leaves that grant in place, and the scope reflects it.
+2. Follow the permission-changes procedure with one `unshare` per grantee on `id:{folder_id}` (`source: "member_request"`, or `"current_state"` for "remove everyone"; each removal confirmed individually). <!-- check22-allow:owned-content -->
+3. Re-read `aifs_get_permissions(id:{folder_id})` — derive who still has access from this **fresh read**, never from the list you intended to remove. If explicit grants (other than the owner) remain → `scope: "private_shared"`; if none remain → `scope: "private"`. A declined, cancelled or failed removal leaves that grant in place, and the scope reflects it. <!-- check22-allow:owned-content -->
 4. **Full withdrawal.** If the doc's title was ever org-public and the owner wants it fully withdrawn, overwrite the pointer `scope: "revoked"` (title residue stays — accepted) **only when the fresh re-read shows no explicit grants other than the owner**. If any grant remains, do not write `"revoked"`; keep the scope from step 3 and tell the owner what's left.
 5. Confirm from the re-read, honestly:
    - No explicit grants remain: "Access revoked — only you can open `{title}`. The title remains visible in the index."

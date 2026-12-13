@@ -1,7 +1,7 @@
 ---
 name: transfer-doc-ownership
 type: task
-version: 1.2.1
+version: 1.3.0
 collection: library
 description: Transfer ownership of a library document to another member, performing the Drive ownership change AND the catalog bookkeeping atomically. Routes "make X the owner of doc Y" here — never as a bare ownership change (which knows nothing about the catalog and leaves the pointer stale). The pointer is rewritten in place (it is keyed on the doc's stable id, so ownership transfer is never a rename), so it never creates an undeletable duplicate. gdrive only — ownership transfer is NOT_IMPLEMENTED on OneDrive/SharePoint (ownership is drive/site-level).
 stateful: true
@@ -11,7 +11,7 @@ dependencies:
   skills: []
   tasks: []
 external_dependencies:
-  - Remote filesystem access (adapter 2.5.0+)
+  - Remote filesystem access (adapter gdrive 2.12.0+ / onedrive 2.8.0+)
 reads_from: "/shared/library/, id:{member_folder_id}/library/, /shared/library-index/"
 writes_to: "/shared/library/, id:{member_folder_id}/library/, /shared/library-index/"
 ---
@@ -37,6 +37,9 @@ The doc, and the new owner (a member, resolved against `members-registry.json`).
 
 ## Workflow
 
+### Step 0 — Adapter check
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
 ### Step 1 — Load, identify, authorize
 Read setup responses and local `member-index.json` (`member_hash`, `member_folder_id` — missing → `@ai:update` halt). Verify auth. Resolve the doc via its pointer (locate it by matching the doc's `id`/`folder_id`, **not** by reconstructing a filename). **Owner-only:** only the current owner may transfer ownership — if the caller isn't the pointer's `owner`, halt: "Only the current owner ({owner}) can transfer this doc." On gdrive adapter 2.11.1+ the caller's ownership can also be confirmed via `aifs_get_permissions` on the doc folder (role `owner`); on older adapters the owner shows as `writer`, so trust the pointer. Resolve the new owner against `members-registry.json`. **The new owner must be a registry member** — unlike sharing, an outside email isn't accepted, because the catalog pointer and `meta.json` must record the new owner's `owner_hash`, which only registry members have. If the name doesn't resolve, ask for the member's email; if it still isn't in the registry, halt: "{name} isn't a member of the org, so they can't own a library doc. Share it with them instead (`@ai:set-doc-visibility`)."
 
@@ -49,7 +52,7 @@ Read setup responses and local `member-index.json` (`member_hash`, `member_folde
 1. `aifs_stat` the doc folder → confirm its `id` (`folder_id`) and current `drive_id` (`item_drive_id`).
 2. **Request the transfer.** Follow `/agent-index-core/internal/permission-changes.md`:
    - `calling_task: "transfer-doc-ownership"`, `confirmer: "owner"`
-   - one change: `op: "transfer_ownership"` on resource **`id:{folder_id}`** (the bare Drive ID, NOT a path) to the new owner's `sharing_identity`, `resource_label` "Doc '{title}'", `source: "member_request"`
+   - one change: `op: "transfer_ownership"` on resource **`id:{folder_id}`** (the bare Drive ID, NOT a path) to the new owner's `sharing_identity`, `resource_label` "Doc '{title}'", `source: "member_request"` <!-- check22-allow:owned-content -->
 
    The **current owner confirms** in chat (an ownership transfer is always confirmed individually). Before they confirm, tell them where the doc will live (finding 50): "The doc folder stays where it is, inside your private space — Drive moves the ownership, not the folder. {new_owner} will find it under 'Shared with me' in Drive, or through the library. You'll keep edit access through your space unless you remove it afterwards." Google then emails the **new owner, who must accept** in Google Drive; that consent happens outside agent-index. The transfer covers the doc folder and its contents (`doc.md`, `meta.json`, `assets/*`) as the adapter's transfer covers.
 3. **Gate on the row state.** Never write the catalog before it passes.

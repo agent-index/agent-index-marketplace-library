@@ -1,7 +1,7 @@
 ---
 name: create-doc
 type: task
-version: 1.2.4
+version: 1.3.0
 collection: library
 description: Create a document in the library — org-public by default (the /shared/library/ commons) or private (the owner's My Drive, content gated to owner + grants). Files the doc under a chosen group, validates its type against the governed vocabulary, and writes the always-public catalog pointer (enriched metadata for public docs only). Going private surfaces the title-leak warning.
 stateful: true
@@ -47,6 +47,9 @@ Read from `collection-setup-responses.md`:
 
 ## Workflow
 
+### Step 0 — Adapter check
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
 ### Step 1 — Load configuration and identity
 Read setup responses for the parameters above. Read local `member-index.json` for `member_hash` and **`member_folder_id`**. If `member_folder_id` is missing/null, the member's **private My Drive space** (`Agent-Index-Private`) hasn't been provisioned — a private doc lives in the member's OWN My Drive (`id:{member_folder_id}/library/...`), so halt with: **"Your private member space isn't set up yet — run `@ai:member-bootstrap` to provision it (it creates the `Agent-Index-Private` folder in your own My Drive), then retry."** Do NOT tell the member to run `@ai:update` (updates can't create a My Drive folder) and do NOT create it in the shared drive or a hashed folder — the private space is the member's My Drive only (`memberprivspacenotprovisioned`). Verify auth.
 
@@ -91,7 +94,7 @@ Build `meta.json` (and the matching pointer fields):
 
 ### Step 7 — Write the catalog pointer (same operation)
 Write the pointer at `{library_index_path}/{id}-{doc-slug}.json` — **keyed on the doc's stable intrinsic `id`, never on `owner_hash`** (bug `libownerxfer`). The `id` never changes when ownership, visibility, or location changes, so every later pointer update is an **in-place content rewrite at the same filename** — never a create-new-plus-delete-old rename. This matters because Shared-Drive *contributors* (members) cannot trash index files, so an owner-keyed filename forces a rename that strands an **undeletable duplicate pointer** on any ownership transfer. Keep `owner`/`owner_hash` as *fields* inside the pointer, not in the filename.
-- **Public** → full pointer **with** enriched fields (`type`, `tags`, `summary`) + `location` = the commons path, **plus `folder_id`** = the commons doc folder's Drive id (`aifs_stat` after writing) — members on Google Drive often can't resolve `/shared/...` by path, so readers open a public doc by `id:{folder_id}` (`publicptrid`, core 4.0.0 live test finding 49). On OneDrive readers use the `location` path instead (a bare `id:` resolves against the reader's own drive — core runtime-reference.md § "Addressing: Owned Content and Sharing", finding 63).
+- **Public** → full pointer **with** enriched fields (`type`, `tags`, `summary`) + `location` = the commons path, **plus `folder_id`** = the commons doc folder's Drive id (`aifs_stat` after writing). `folder_id` is still written for older library readers; readers open a public doc by its `location` path on every backend.
 - **Private** → pointer **without** `type`/`tags`/`summary`; include `id`, `title`, `group_id`, `owner`, `owner_hash`, `scope: "private"`, lifecycle dates, and `folder_id` **plus `item_drive_id`** — `aifs_stat` the doc folder once and record both its `id` (→ `folder_id`) and `drive_id` (→ `item_drive_id`, adapter 2.3.0+) — instead of a `/shared` path. `item_drive_id` lets a future grantee open the doc cross-drive (C.1.3 `crossdriveread`); it costs nothing now and avoids a re-stat at share time.
 JSON-parse-verify after writing. If the pointer write fails after the content write, surface loudly and retry — do not leave the doc un-indexed.
 
