@@ -1,5 +1,20 @@
 ﻿# Changelog — Library
 
+## [1.8.0] — <RELEASE_DATE> — plain paths for org locations
+
+**MINOR — needs filesystem adapter gdrive 2.12.0 / onedrive 2.8.0** (`requires_adapter`, new in this release). Part of the core 4.3.0 batch (plain-path cleanup).
+
+### Upgrade
+- **Deploy the filesystem adapter first:** this release needs gdrive 2.12.0 / onedrive 2.8.0. Orgs on an older adapter can't install, upgrade or publish it; members on an older adapter get it once their adapter is updated.
+
+### Changed
+- **`collection.json` declares `requires_adapter`** (gdrive 2.12.0 / onedrive 2.8.0).
+- **find-doc 1.5.0 reads an org-public doc at its commons `location` by plain path on every backend.** The Google Drive `id:{folder_id}` read, the shared-root and org-config id retry, and the OneDrive drive-qualified fallback are removed.
+- **A private doc opens at the address its pointer gives** (find-doc): on OneDrive the qualified `id:{item_drive_id}:{folder_id}/doc.md` when `item_drive_id` is non-null, on Google Drive always the bare `id:{folder_id}/doc.md` (the adapter has no qualified form there), and the bare form for older pointers. Since gdrive 2.11.4 a stat returns a Shared Drive's id, so the qualified read would fail on Google Drive for a doc still in a member space on the org drive.
+- **create-doc 1.3.0 and set-doc-visibility 1.3.0** still write a public pointer's `folder_id` for older library readers; readers now open a public doc by its `location`.
+- **Adapter check.** create-doc, find-doc, set-doc-visibility and transfer-doc-ownership 1.3.0 start with core 4.3.0's adapter check: on an adapter older than gdrive 2.12.0 / onedrive 2.8.0 (or an unreadable `adapter.json`) they stop before reading anything from the org and ask the member to say `@ai:update`.
+- The id addresses that stay (a private doc's folder in the owner's space, and the bare fallback for older pointers) carry developer preflight Check 22's `check22-allow` marker, so Check 22 shows only reviewed lines.
+
 ## [1.7.3] — 2026-10-17 — standards.md citation re-pointed
 
 Pairs with core 4.1.0, which retires `standards.md`: create-doc 1.2.4, find-doc 1.4.4 and set-doc-visibility 1.2.2 cite core `runtime-reference.md` § "Addressing: Owned Content and Sharing" (the backend read rule, finding 63; soft-delete, convention 4) and CLAUDE.md § "Reads go through aifs only". No behaviour change.

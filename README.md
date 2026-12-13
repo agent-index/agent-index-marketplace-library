@@ -23,6 +23,6 @@ Groups: `create-group`, `move-item`, `rename-item`. Docs: `create-doc`, `edit-do
 
 ## Requirements
 
-agent-index-core 3.32.0+ (permission changes through the core procedure), filesystem adapter 2.5.0+.
+agent-index-core 3.32.0+ (permission changes through the core procedure), filesystem adapter gdrive 2.12.0+ / onedrive 2.8.0+ (`requires_adapter`, 1.8.0).
 
 See `solution-design-library-collection.md`, `tech-design-library-collection.md`, and `test-plan-library-collection.md` for the full design record.
